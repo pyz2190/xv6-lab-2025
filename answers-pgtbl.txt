@@ -1,0 +1,15 @@
+The low virtual pages contain pgtbltest's text, data, heap, and stack.  A valid
+leaf PTE holds the physical page number in its upper bits and V/R/W/X/U plus
+accessed/dirty state in its low bits.  Text pages are user-readable and
+executable, data/heap/stack pages are user-readable and writable, the stack
+guard page has user access cleared, and an absent PTE is zero.
+
+At the top of the address space, USYSCALL maps a per-process read-only page
+containing the pid, TRAPFRAME maps the process trapframe for supervisor use,
+and TRAMPOLINE maps the shared trap entry/return code read/execute without
+PTE_U.  The leaf entries printed by vmprint are the same mappings reported by
+pgpte; vmprint additionally shows the intermediate page-table pages.
+
+Other stable, frequently-read values could use USYSCALL-style mappings.  For
+example, a kernel-maintained uptime/tick counter could make uptime() a user
+load, provided updates are made safely and the user mapping remains read-only.

@@ -18,16 +18,39 @@ struct run {
   struct run *next;
 };
 
+#ifdef LAB_PGTBL
+#define NSUPERPAGES 16
+#define SUPERBASE (PHYSTOP - NSUPERPAGES * SUPERPGSIZE)
+
+struct superrun {
+  struct superrun *next;
+};
+#endif
+
 struct {
   struct spinlock lock;
   struct run *freelist;
 } kmem;
 
+#ifdef LAB_PGTBL
+struct {
+  struct spinlock lock;
+  struct superrun *freelist;
+} supermem;
+#endif
+
 void
 kinit()
 {
   initlock(&kmem.lock, "kmem");
+#ifdef LAB_PGTBL
+  initlock(&supermem.lock, "supermem");
+  for(char *p = (char *)SUPERBASE; p < (char *)PHYSTOP; p += SUPERPGSIZE)
+    superfree(p);
+  freerange(end, (void *)SUPERBASE);
+#else
   freerange(end, (void*)PHYSTOP);
+#endif
 }
 
 void
@@ -80,3 +103,39 @@ kalloc(void)
     memset((char*)r, 5, PGSIZE); // fill with junk
   return (void*)r;
 }
+
+#ifdef LAB_PGTBL
+void
+superfree(void *pa)
+{
+  struct superrun *r;
+
+  if(((uint64)pa % SUPERPGSIZE) != 0 ||
+     (uint64)pa < SUPERBASE || (uint64)pa >= PHYSTOP)
+    panic("superfree");
+
+  memset(pa, 1, SUPERPGSIZE);
+  r = (struct superrun *)pa;
+
+  acquire(&supermem.lock);
+  r->next = supermem.freelist;
+  supermem.freelist = r;
+  release(&supermem.lock);
+}
+
+void *
+superalloc(void)
+{
+  struct superrun *r;
+
+  acquire(&supermem.lock);
+  r = supermem.freelist;
+  if(r)
+    supermem.freelist = r->next;
+  release(&supermem.lock);
+
+  if(r)
+    memset((char *)r, 5, SUPERPGSIZE);
+  return (void *)r;
+}
+#endif
