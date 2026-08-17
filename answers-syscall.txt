@@ -1,0 +1,6 @@
+1. usertrap() called syscall().
+2. a7 is 7 (SYS_exec), the system-call number for init's exec call.
+3. The previous privilege mode was user mode because SPP is clear.
+4. The faulting instruction loads through address zero; num is held in a5 in the generated code.
+5. Virtual address zero is not mapped in the kernel page table, so the load causes a supervisor load page fault (scause 0xd).
+6. The process is init, with pid 1.
