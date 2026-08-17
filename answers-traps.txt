@@ -1,0 +1,12 @@
+1. Integer/pointer arguments are passed in a0 through a7.  In main's printf
+   call a0 is the format, a1 is 12, and a2 contains 13.
+2. There is no call to f or g: both computations were inlined and folded into
+   the immediate value 12 loaded into a1.
+3. In this build printf starts at virtual address 0x706.
+4. The jal to printf is at 0x30, so ra contains 0x34 afterward.
+5. The little-endian program prints "HE110 World".  On a big-endian machine i
+   would be 0x726c6400 so its memory bytes still spell "rld"; 57616 need not
+   change because integer formatting depends on its value, not byte order.
+6. y is an unspecified stale value taken from the next argument register/slot.
+   The format requests two integers but the caller supplies only one, so the
+   variadic printf reads an argument that was never provided.

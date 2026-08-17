@@ -134,11 +134,33 @@ printf(char *fmt, ...)
 }
 
 void
+backtrace(void)
+{
+  uint64 fp = r_fp();
+  uint64 bottom = PGROUNDDOWN(fp);
+  uint64 top = bottom + PGSIZE;
+
+  printf("backtrace:\n");
+  while(fp >= bottom + 16 && fp < top){
+    uint64 ra = *(uint64 *)(fp - 8);
+    uint64 previous = *(uint64 *)(fp - 16);
+
+    if(ra == 0)
+      break;
+    printf("%p\n", (void *)ra);
+    if(previous <= fp || previous >= top)
+      break;
+    fp = previous;
+  }
+}
+
+void
 panic(char *s)
 {
   panicking = 1;
   printf("panic: ");
   printf("%s\n", s);
+  backtrace();
   panicked = 1; // freeze uart output from other CPUs
   for(;;)
     ;
