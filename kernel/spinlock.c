@@ -121,32 +121,52 @@ release(struct spinlock *lk)
 }
 
 #ifdef LAB_LOCK
+#define RW_READERS 0x00ffffff
+#define RW_PENDING 0x01000000
+#define RW_WRITER  0x80000000
+
 static void
 read_acquire_inner(struct rwspinlock *rwlk)
 {
-  // Replace this with your implementation.
-  acquire(&rwlk->l);
+  for(;;){
+    uint old = __atomic_load_n(&rwlk->state, __ATOMIC_ACQUIRE);
+    if((old & ~RW_READERS) == 0 &&
+       __atomic_compare_exchange_n(&rwlk->state, &old, old + 1, 0,
+                                   __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+      return;
+  }
 }
 
 static void
 read_release_inner(struct rwspinlock *rwlk)
 {
-  // Replace this with your implementation.
-  release(&rwlk->l);
+  uint old = __atomic_fetch_sub(&rwlk->state, 1, __ATOMIC_RELEASE);
+  if((old & RW_READERS) == 0)
+    panic("read_release");
 }
 
 static void
 write_acquire_inner(struct rwspinlock *rwlk)
 {
-  // Replace this with your implementation.
-  acquire(&rwlk->l);
+  __atomic_fetch_add(&rwlk->state, RW_PENDING, __ATOMIC_ACQ_REL);
+
+  for(;;){
+    uint old = __atomic_load_n(&rwlk->state, __ATOMIC_ACQUIRE);
+    if((old & (RW_WRITER | RW_READERS)) == 0){
+      uint want = (old - RW_PENDING) | RW_WRITER;
+      if(__atomic_compare_exchange_n(&rwlk->state, &old, want, 0,
+                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return;
+    }
+  }
 }
 
 static void
 write_release_inner(struct rwspinlock *rwlk)
 {
-  // Replace this with your implementation.
-  release(&rwlk->l);
+  uint old = __atomic_fetch_and(&rwlk->state, ~RW_WRITER, __ATOMIC_RELEASE);
+  if((old & RW_WRITER) == 0)
+    panic("write_release");
 }
 
 void
@@ -180,8 +200,7 @@ write_release(struct rwspinlock *rwlk)
 void
 initrwlock(struct rwspinlock *rwlk)
 {
-  // Replace this with your implementation.
-  initlock(&rwlk->l, "rwlk");
+  rwlk->state = 0;
 }
 
 // Test rwspinlock implementation.
