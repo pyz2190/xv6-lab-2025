@@ -158,8 +158,12 @@ freeproc(struct proc *p)
   if(p->trapframe)
     kfree((void*)p->trapframe);
   p->trapframe = 0;
-  if(p->pagetable)
+  if(p->pagetable){
+#ifdef LAB_MMAP
+    mmap_exit(p);
+#endif
     proc_freepagetable(p->pagetable, p->sz);
+  }
   p->pagetable = 0;
   p->sz = 0;
   p->pid = 0;
@@ -168,6 +172,9 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+#ifdef LAB_MMAP
+  memset(p->vmas, 0, sizeof(p->vmas));
+#endif
   p->state = UNUSED;
 }
 
@@ -273,6 +280,14 @@ kfork(void)
   }
   np->sz = p->sz;
 
+#ifdef LAB_MMAP
+  for(i = 0; i < NVMA; i++){
+    np->vmas[i] = p->vmas[i];
+    if(np->vmas[i].used)
+      filedup(np->vmas[i].file);
+  }
+#endif
+
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
 
@@ -327,6 +342,10 @@ kexit(int status)
 
   if(p == initproc)
     panic("init exiting");
+
+#ifdef LAB_MMAP
+  mmap_exit(p);
+#endif
 
   // Close all open files.
   for(int fd = 0; fd < NOFILE; fd++){

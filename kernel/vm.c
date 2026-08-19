@@ -7,6 +7,122 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "fs.h"
+#include "fcntl.h"
+#include "sleeplock.h"
+#include "file.h"
+
+#ifdef LAB_MMAP
+static int mmapfault(struct proc*, uint64, int);
+
+static void
+mmap_writeback(struct vma *v, uint64 va, uint64 pa)
+{
+  uint off = v->offset + (va - v->addr);
+  uint n;
+
+  if(v->flags != MAP_SHARED || (v->prot & PROT_WRITE) == 0)
+    return;
+  begin_op();
+  ilock(v->file->ip);
+  if(off < v->file->ip->size){
+    n = v->file->ip->size - off;
+    if(n > PGSIZE)
+      n = PGSIZE;
+    if(n)
+      writei(v->file->ip, 0, pa, off, n);
+  }
+  iunlock(v->file->ip);
+  end_op();
+}
+
+int
+mmap_unmap(struct proc *p, uint64 addr, uint64 len)
+{
+  struct vma *v = 0;
+
+  if(len == 0 || addr + len < addr)
+    return -1;
+  for(int i = 0; i < NVMA; i++){
+    if(p->vmas[i].used && addr >= p->vmas[i].addr &&
+       addr + len <= p->vmas[i].addr + p->vmas[i].len){
+      v = &p->vmas[i];
+      break;
+    }
+  }
+  if(v == 0 || (addr != v->addr && addr + len != v->addr + v->len))
+    return -1;
+
+  for(uint64 va = addr; va < addr + len; va += PGSIZE){
+    pte_t *pte = walk(p->pagetable, va, 0);
+    if(pte && (*pte & PTE_V))
+      mmap_writeback(v, va, PTE2PA(*pte));
+    uvmunmap(p->pagetable, va, 1, 1);
+  }
+  sfence_vma();
+
+  if(addr == v->addr){
+    v->addr += len;
+    v->offset += len;
+  }
+  v->len -= len;
+  if(v->len == 0){
+    struct file *f = v->file;
+    v->used = 0;
+    v->file = 0;
+    fileclose(f);
+  }
+  return 0;
+}
+
+void
+mmap_exit(struct proc *p)
+{
+  for(int i = 0; i < NVMA; i++)
+    if(p->vmas[i].used)
+      mmap_unmap(p, p->vmas[i].addr, p->vmas[i].len);
+}
+
+static int
+mmapfault(struct proc *p, uint64 va, int read)
+{
+  struct vma *v = 0;
+  uint64 mem;
+  int perm;
+
+  va = PGROUNDDOWN(va);
+  for(int i = 0; i < NVMA; i++)
+    if(p->vmas[i].used && va >= p->vmas[i].addr &&
+       va < p->vmas[i].addr + p->vmas[i].len){
+      v = &p->vmas[i];
+      break;
+    }
+  if(v == 0 || (!read && (v->prot & PROT_WRITE) == 0))
+    return 0;
+
+  mem = (uint64)kalloc();
+  if(mem == 0)
+    return 0;
+  memset((void*)mem, 0, PGSIZE);
+  ilock(v->file->ip);
+  if(readi(v->file->ip, 0, mem, v->offset + va - v->addr, PGSIZE) < 0){
+    iunlock(v->file->ip);
+    kfree((void*)mem);
+    return 0;
+  }
+  iunlock(v->file->ip);
+
+  perm = PTE_U | PTE_R;
+  if(v->prot & PROT_WRITE)
+    perm |= PTE_W;
+  if(v->prot & PROT_EXEC)
+    perm |= PTE_X;
+  if(mappages(p->pagetable, va, PGSIZE, mem, perm) != 0){
+    kfree((void*)mem);
+    return 0;
+  }
+  return mem;
+}
+#endif
 
 /*
  * the kernel's page table.
@@ -386,7 +502,7 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
     va0 = PGROUNDDOWN(srcva);
     pa0 = walkaddr(pagetable, va0);
     if(pa0 == 0) {
-      if((pa0 = vmfault(pagetable, va0, 0)) == 0) {
+      if((pa0 = vmfault(pagetable, va0, 1)) == 0) {
         return -1;
       }
     }
@@ -455,6 +571,10 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
   uint64 mem;
   struct proc *p = myproc();
 
+#ifdef LAB_MMAP
+  if(va < MAXVA && mmapfault(p, va, read) != 0)
+    return walkaddr(pagetable, PGROUNDDOWN(va));
+#endif
   if (va >= p->sz)
     return 0;
   va = PGROUNDDOWN(va);
